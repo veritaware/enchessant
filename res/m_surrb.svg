@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 24 24">
+  <defs>
+    <style>
+      .cls-1{fill:#313244}
+      .cls-2{fill:#ffffff}
+      .cls-3{fill:#000000}
+      .cls-4{fill:#313244;stroke:#181825;stroke-width:4;stroke-miterlimit:10}
+      .cls-5{fill:#eff1f5}
+    </style>
+    <mask id="mask-1" maskUnits="userSpaceOnUse" color-interpolation="sRGB" x="-21" y="-21" width="66" height="66">
+    <g>
+      <rect x="-19" y="-19" width="62" height="62" class="cls-2"/>
+      <circle cx="12" cy="12" r="10" class="cls-3"/>
+    </g>
+    </mask>
+    <filter id="filter-1" filterUnits="userSpaceOnUse" x="4.219" y="3.668" width="16.086" height="16.335" data-vc-blend="multiply" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceAlpha" stdDeviation="0"/><feOffset dx="0.2" dy="0.2" result="shadow"/><feFlood flood-color="#181825" flood-opacity="0.75"/><feComposite in2="shadow" operator="in" result="paint"/><feMerge><feMergeNode in="paint"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <title>Artboard 1</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <g>
+      <circle cx="12" cy="12" r="10" class="cls-1"/>
+      <g mask="url(#mask-1)">
+        <g>
+          <circle cx="12" cy="12" r="10" class="cls-4"/>
+        </g>
+      </g>
+    </g>
+    <g filter="url(#filter-1)">
+      <path d="M9.052 6.367 C9.139 6.015 9.493 5.801 9.845 5.887 C10.197 5.974 10.413 6.329 10.326 6.681 L7.712 17.303 C7.626 17.655 7.27 17.871 6.918 17.784 C6.566 17.697 6.352 17.342 6.438 16.99 Z M11.283 6.999 C13.615 6.703 15.094 9.216 17.535 8.979 C17.885 8.945 18.171 9.243 18.092 9.56 L16.968 14.127 C16.925 14.304 16.777 14.43 16.603 14.44 C13.974 14.592 12.51 12.655 10.265 12.598 C9.953 12.59 9.723 12.312 9.794 12.027 L10.956 7.302 C10.996 7.139 11.126 7.018 11.283 6.999 Z" class="cls-5"/>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 24 24">
+  <defs>
+    <style>
+      .cls-1{fill:#f9e2af}
+      .cls-2{fill:none;stroke:#181825;stroke-width:4;stroke-miterlimit:10}
+      .cls-3{fill:#eff1f5}
+    </style>
+    <mask id="mask-1" maskUnits="userSpaceOnUse" color-interpolation="sRGB" x="-19" y="-19" width="62" height="62">
+      <rect x="-19" y="-19" width="62" height="62" fill="#fff"/>
+      <path d="M2 12 C2 6.477 6.477 2 12 2 C17.523 2 22 6.477 22 12 C22 17.523 17.523 22 12 22 C6.477 22 2 17.523 2 12 Z" fill="#000"/>
+    </mask>
+    <filter id="filter-1" filterUnits="userSpaceOnUse" x="3.336" y="4.025" width="16.384" height="15.95" data-vc-blend="multiply" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceAlpha" stdDeviation="0"/><feOffset dx="0.2" dy="0.2" result="shadow"/><feFlood flood-color="#181825" flood-opacity="0.75"/><feComposite in2="shadow" operator="in" result="paint"/><feMerge><feMergeNode in="paint"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+  </defs>
+  <title>Artboard 1</title>
+  <g id="Layer_1" data-name="Layer 1">
+    <g>
+      <circle cx="12" cy="12" r="10" class="cls-1"/>
+      <circle cx="12" cy="12" r="10" class="cls-2" mask="url(#mask-1)"/>
+    </g>
+    <g filter="url(#filter-1)">
+      <g>
+        <path d="M8.07 16.543 C8.07 17.215 8.616 17.775 9.26 17.775 C9.904 17.775 10.45 17.215 10.45 16.543 C10.45 15.871 9.904 15.311 9.26 15.311 C8.616 15.311 8.07 15.871 8.07 16.543 Z M8.098 9.263 C8.364 8.983 8.742 8.773 9.246 8.773 C9.876 8.773 10.38 9.249 10.38 9.921 C10.38 10.411 10.184 10.677 9.876 10.873 C8.812 11.587 8.434 11.377 8.168 12.189 C8.084 12.441 8.07 12.721 8.07 13.029 L8.07 13.785 C8.07 14.527 8.098 14.555 9.232 14.555 C10.352 14.555 10.38 14.541 10.38 14.163 L10.38 13.771 C10.38 13.309 10.394 12.917 10.87 12.707 C12.214 12.133 13.236 11.293 13.236 9.921 C13.236 7.947 11.36 6.575 9.26 6.575 C6.138 6.575 5.536 9.151 5.536 9.221 L6.572 9.711 C7.566 10.201 7.384 10.033 8.098 9.263 Z" class="cls-3"/>
+        <path d="M15.14 16.543 C15.14 17.215 15.686 17.775 16.33 17.775 C16.974 17.775 17.52 17.215 17.52 16.543 C17.52 15.871 16.974 15.311 16.33 15.311 C15.686 15.311 15.14 15.871 15.14 16.543 Z M16.288 14.485 C17.184 14.485 17.212 14.373 17.38 10.355 C17.534 6.337 17.492 6.225 16.302 6.225 C15.098 6.225 15.056 6.337 15.21 10.355 C15.364 14.373 15.392 14.485 16.288 14.485 Z" class="cls-3"/>
+      </g>
+    </g>
+  </g>
+</svg>
