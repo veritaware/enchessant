@@ -1,3 +1,4 @@
+mod analysis;
 mod app;
 mod assets;
 mod board;
@@ -7,6 +8,7 @@ mod theme;
 #[cfg(test)]
 extern crate gpui_kit as gpui;
 
+use enchessant_core::engine::Engine;
 use gpui_kit::*;
 
 fn main() {
@@ -36,7 +38,8 @@ fn main() {
             };
             gpui_kit::open_window(options, cx, |window, cx| {
                 window.set_window_title("Enchessant");
-                cx.new(|cx| app::MainView::new(argument, window, cx))
+                let engine = Some(Engine::locate());
+                cx.new(|cx| app::MainView::new(argument, engine, window, cx))
             })
             .detach_and_log_err(cx);
         });

@@ -13,7 +13,8 @@ use gpui_kit::component::*;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::board::{BoardState, GUTTER, MoveMade};
+use crate::analysis::{Analysis, BAR_WIDTH};
+use crate::board::{BoardState, Flipped, GUTTER, MoveMade};
 
 actions!(enchessant, [First, Previous, Next, Last]);
 
@@ -40,14 +41,20 @@ pub struct MainView {
     games: Vec<Game>,
     selected: usize,
     session: Session,
+    analysis: Analysis,
     error: Option<SharedString>,
     focus: FocusHandle,
     move_list: UniformListScrollHandle,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 3],
 }
 
 impl MainView {
-    pub fn new(argument: Option<OsString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        argument: Option<OsString>,
+        engine: Option<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let fen_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Paste a FEN string and press Enter")
         });
@@ -65,6 +72,9 @@ impl MainView {
             this.session.play(*mv);
             this.refresh(window, cx);
         });
+        // The evaluation bar follows the board's orientation.
+        let on_flip = cx.subscribe(&board, |_, _, _: &Flipped, cx| cx.notify());
+        let analysis = Analysis::new(engine, window, cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
 
@@ -74,10 +84,11 @@ impl MainView {
             games: Vec::new(),
             selected: 0,
             session: Session::default(),
+            analysis,
             error: None,
             focus,
             move_list: UniformListScrollHandle::new(),
-            _subscriptions: [on_enter, on_move],
+            _subscriptions: [on_enter, on_move, on_flip],
         };
         view.refresh(window, cx);
         match argument {
@@ -111,7 +122,16 @@ impl MainView {
             self.move_list.scroll_to_item(0, ScrollStrategy::Top);
         }
         self.error = None;
+        self.analysis.follow(&self.session);
         cx.notify();
+    }
+
+    pub fn analysis_mut(&mut self) -> &mut Analysis {
+        &mut self.analysis
+    }
+
+    pub fn analysis_and_session(&mut self) -> (&mut Analysis, &Session) {
+        (&mut self.analysis, &self.session)
     }
 
     fn navigate(
@@ -302,6 +322,7 @@ impl MainView {
             0 => 0,
             count => self.cell(count - 1).0 + 1,
         };
+        let analysis = self.analysis.render_lines(&self.session, cx);
         let step = |id: &'static str, label: &'static str, step: fn(&mut Session)| {
             Button::new(id)
                 .label(label)
@@ -365,6 +386,7 @@ impl MainView {
                     .text_color(cx.theme().muted_foreground)
                     .child(details),
             )
+            .child(analysis)
             .child(
                 div().flex_1().min_h_0().child(
                     uniform_list(
@@ -397,7 +419,7 @@ impl MainView {
 impl Render for MainView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
-        let available = (viewport.width - PADDING * 3. - PANEL_WIDTH - GUTTER)
+        let available = (viewport.width - PADDING * 3. - PANEL_WIDTH - GUTTER - BAR_WIDTH * 2.)
             .min(viewport.height - CHROME_HEIGHT - GUTTER);
         // Whole pixels per square, so no seams appear between squares.
         let board_size = px((f32::from(available) / 8.).floor().max(24.) * 8.);
@@ -418,7 +440,18 @@ impl Render for MainView {
             .h_full()
             .gap_3()
             .items_center()
-            .child(self.board.clone())
+            .child(
+                div()
+                    .h_flex()
+                    .items_start()
+                    .gap(BAR_WIDTH)
+                    .child(self.analysis.render_bar(
+                        self.session.position(),
+                        self.board.read(cx).orientation(),
+                        board_size,
+                    ))
+                    .child(self.board.clone()),
+            )
             .child(
                 div()
                     .h_flex()
@@ -493,7 +526,7 @@ mod tests {
         });
         let mut view = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
-            let main = cx.new(|cx| MainView::new(None, window, cx));
+            let main = cx.new(|cx| MainView::new(None, None, window, cx));
             view = Some(main.clone());
             Root::new(main, window, cx)
         });

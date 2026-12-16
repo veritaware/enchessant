@@ -120,6 +120,15 @@ impl Session {
         })
     }
 
+    /// The moves that led from the start of the game to the current position.
+    pub fn moves(&self) -> Vec<Move> {
+        self.game.plies[..self.cursor]
+            .iter()
+            .chain(&self.side_line)
+            .map(|ply| ply.mv)
+            .collect()
+    }
+
     /// `mv` must be legal in the current position.
     pub fn play(&mut self, mv: Move) {
         let next = self.game.plies.get(self.cursor);

@@ -27,7 +27,11 @@ pub struct BoardState {
     arrow: Option<(Square, Square)>,
 }
 
+/// The board was turned around.
+pub struct Flipped;
+
 impl EventEmitter<MoveMade> for BoardState {}
+impl EventEmitter<Flipped> for BoardState {}
 
 impl Default for BoardState {
     fn default() -> Self {
@@ -56,8 +60,13 @@ impl BoardState {
         cx.notify();
     }
 
+    pub fn orientation(&self) -> Color {
+        self.orientation
+    }
+
     pub fn flip(&mut self, cx: &mut Context<Self>) {
         self.orientation = !self.orientation;
+        cx.emit(Flipped);
         cx.notify();
     }
 

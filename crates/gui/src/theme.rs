@@ -30,6 +30,15 @@ pub fn arrow() -> Rgba {
     rgba(0xa6e3a1d9)
 }
 
+// The two sides of the evaluation bar: Mocha text and surface1.
+pub fn white_side() -> Rgba {
+    rgb(0xcdd6f4)
+}
+
+pub fn black_side() -> Rgba {
+    rgb(0x45475a)
+}
+
 pub fn init(cx: &mut App) {
     let registry = ThemeRegistry::global_mut(cx);
     registry

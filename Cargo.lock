@@ -1578,6 +1578,7 @@ name = "enchessant"
 version = "0.1.0"
 dependencies = [
  "enchessant-core",
+ "futures",
  "gpui-kit",
 ]
 
