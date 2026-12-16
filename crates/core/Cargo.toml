@@ -6,4 +6,5 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+pgn-reader = "0.29.2"
 shakmaty.workspace = true

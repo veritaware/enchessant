@@ -1,6 +1,8 @@
 //! UI-independent chess logic.
 
+pub mod game;
 pub mod moves;
+pub mod pgn;
 
 pub use shakmaty;
 

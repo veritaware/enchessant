@@ -2,7 +2,7 @@
 //! the right one.
 
 use enchessant_core::moves;
-use enchessant_core::shakmaty::{Chess, Color, File, Piece, Position, Rank, Square};
+use enchessant_core::shakmaty::{Chess, Color, File, Move, Piece, Position, Rank, Square};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
@@ -12,13 +12,12 @@ use crate::theme;
 /// Room left of and below the board for the coordinates.
 pub const GUTTER: Pixels = px(24.);
 
-/// Emitted when a move is made or taken back.
-pub struct BoardChanged;
+/// A legal move was dropped on the board. The board does not apply it itself.
+pub struct MoveMade(pub Move);
 
 pub struct BoardState {
     position: Chess,
     last_move: Option<(Square, Square)>,
-    history: Vec<(Chess, Option<(Square, Square)>)>,
     /// The side shown at the bottom.
     orientation: Color,
     /// Edge length of the eight by eight squares.
@@ -28,14 +27,13 @@ pub struct BoardState {
     arrow: Option<(Square, Square)>,
 }
 
-impl EventEmitter<BoardChanged> for BoardState {}
+impl EventEmitter<MoveMade> for BoardState {}
 
 impl Default for BoardState {
     fn default() -> Self {
         Self {
             position: Chess::default(),
             last_move: None,
-            history: Vec::new(),
             orientation: Color::White,
             size: px(480.),
             dragging: None,
@@ -46,19 +44,14 @@ impl Default for BoardState {
 }
 
 impl BoardState {
-    pub fn position(&self) -> &Chess {
-        &self.position
-    }
-
-    pub fn can_undo(&self) -> bool {
-        !self.history.is_empty()
-    }
-
-    /// Starts over from `position`.
-    pub fn set_position(&mut self, position: Chess, cx: &mut Context<Self>) {
+    pub fn show(
+        &mut self,
+        position: Chess,
+        last_move: Option<(Square, Square)>,
+        cx: &mut Context<Self>,
+    ) {
         self.position = position;
-        self.last_move = None;
-        self.history.clear();
+        self.last_move = last_move;
         self.arrow = None;
         cx.notify();
     }
@@ -68,25 +61,10 @@ impl BoardState {
         cx.notify();
     }
 
-    pub fn undo(&mut self, cx: &mut Context<Self>) {
-        if let Some((position, last_move)) = self.history.pop() {
-            self.position = position;
-            self.last_move = last_move;
-            self.arrow = None;
-            cx.emit(BoardChanged);
-            cx.notify();
-        }
-    }
-
-    /// Makes the move if it is legal.
     fn try_move(&mut self, from: Square, to: Square, cx: &mut Context<Self>) {
         self.dragging = None;
-        if let Some(m) = moves::find_move(&self.position, from, to) {
-            self.history.push((self.position.clone(), self.last_move));
-            self.position.play_unchecked(m);
-            self.last_move = Some((from, to));
-            self.arrow = None;
-            cx.emit(BoardChanged);
+        if let Some(mv) = moves::find_move(&self.position, from, to) {
+            cx.emit(MoveMade(mv));
         }
         cx.notify();
     }
@@ -334,15 +312,29 @@ fn piece_asset(piece: Piece) -> SharedString {
 #[cfg(test)]
 mod tests {
     // No glob imports from GPUI: its `test` macro would shadow the built-in one.
-    use super::BoardState;
-    use enchessant_core::shakmaty::{Chess, Position, Square, Square::*};
+    use super::{BoardState, MoveMade};
+    use enchessant_core::{
+        game::Ply,
+        shakmaty::{Chess, Position, Square, Square::*},
+    };
     use gpui_kit::{
         Entity, Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px,
     };
 
+    /// A board that applies the moves made on it, as the main window does.
     fn open_board(cx: &mut TestAppContext) -> (Entity<BoardState>, &mut VisualTestContext) {
         cx.update(gpui_kit::init);
-        cx.add_window_view(|_, _| BoardState::default())
+        let (board, cx) = cx.add_window_view(|_, _| BoardState::default());
+        cx.update(|_, cx| {
+            cx.subscribe(&board, |board, MoveMade(mv), cx| {
+                board.update(cx, |board, cx| {
+                    let ply = Ply::new(&board.position, *mv);
+                    board.show(ply.position.clone(), ply.squares(), cx);
+                });
+            })
+            .detach();
+        });
+        (board, cx)
     }
 
     fn centre_of(square: Square, cx: &mut VisualTestContext) -> Point<Pixels> {
@@ -387,20 +379,18 @@ mod tests {
         drag(MouseButton::Left, from, point(px(2000.), px(2000.)), cx);
         board.read_with(cx, |board, _| {
             assert_eq!(board.position, Chess::default());
-            assert!(!board.can_undo());
+            assert_eq!(board.last_move, None);
         });
     }
 
     #[gpui::test]
-    fn moves_work_on_a_flipped_board_and_can_be_undone(cx: &mut TestAppContext) {
+    fn moves_work_on_a_flipped_board(cx: &mut TestAppContext) {
         let (board, cx) = open_board(cx);
         board.update(cx, |board, cx| board.flip(cx));
         cx.run_until_parked();
         drag_squares(MouseButton::Left, G1, F3, cx);
-        board.update(cx, |board, cx| {
+        board.read_with(cx, |board, _| {
             assert!(board.position.board().piece_at(F3).is_some());
-            board.undo(cx);
-            assert_eq!(board.position, Chess::default());
         });
     }
 
