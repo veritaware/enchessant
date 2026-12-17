@@ -22,6 +22,8 @@ const SHOWN_MOVES: usize = 10;
 pub struct Analysis {
     engine: Option<Engine>,
     enabled: bool,
+    /// Held back while a game is being analysed, which needs the processor.
+    suspended: bool,
     /// The request whose results are wanted.
     id: u64,
     lines: Vec<Line>,
@@ -59,6 +61,7 @@ impl Analysis {
 
         Self {
             enabled: engine.is_some(),
+            suspended: false,
             engine,
             id: 0,
             lines: Vec::new(),
@@ -78,26 +81,46 @@ impl Analysis {
         } else if position.is_game_over() {
             self.share = 0.5;
         }
-        if let Some(engine) = self.engine.as_mut().filter(|_| self.enabled) {
+        if let Some(engine) = self
+            .engine
+            .as_mut()
+            .filter(|_| self.enabled && !self.suspended)
+        {
             self.id = engine.analyse(&session.game().start, &session.moves());
         }
     }
 
     fn receive(&mut self, event: Event) {
         match event {
-            Event::Analysis { id, lines } if id == self.id && self.enabled => {
+            Event::Analysis { id, lines } if id == self.id && self.enabled && !self.suspended => {
                 if let Some(best) = lines.first() {
                     self.share = best.score.white_share();
                 }
                 self.lines = lines;
             }
-            Event::Analysis { .. } => {}
+            Event::Analysis { .. } | Event::Finished { .. } => {}
             Event::Died => {
                 self.engine = None;
                 self.enabled = false;
                 self.lines.clear();
                 self.problem = Some("The engine stopped unexpectedly".into());
             }
+        }
+    }
+
+    /// Stops searching, or goes on with the position now on the board.
+    pub fn suspend(&mut self, suspended: bool, session: &Session) {
+        if self.suspended == suspended {
+            return;
+        }
+        self.suspended = suspended;
+        if suspended {
+            self.lines.clear();
+            if let Some(engine) = &self.engine {
+                engine.cancel();
+            }
+        } else {
+            self.follow(session);
         }
     }
 
@@ -146,6 +169,7 @@ impl Analysis {
             (Some(problem), _) => problem.clone(),
             _ if self.engine.is_none() => "No engine".into(),
             _ if !self.enabled => "Analysis is off".into(),
+            _ if self.suspended => "Paused while the game is analysed".into(),
             _ if position.is_game_over() => "Game over".into(),
             (None, Some(score)) => format!("{score}  ·  depth {}", self.lines[0].depth).into(),
             (None, None) => "Thinking…".into(),

@@ -17,13 +17,52 @@ use shakmaty::{CastlingMode, Chess, Color, Move, Position, san::SanPlus, uci::Uc
 pub use score::Score;
 pub use uci::Line;
 
-/// How many candidate lines to ask for.
+/// How many candidate lines live analysis asks for.
 pub const LINES: u32 = 3;
+
+/// How an engine is set up.
+#[derive(Debug, Clone, Copy)]
+pub struct Config {
+    /// How many candidate lines to ask for.
+    pub lines: u32,
+    /// How deep to search each position.
+    pub depth: u32,
+    /// Fewer than the machine has, so a second engine can run beside it.
+    pub threads: usize,
+}
+
+impl Config {
+    /// Leaves a core or more for the rest of the machine.
+    fn default_threads() -> usize {
+        thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1))
+    }
+
+    /// Open-ended live analysis of the board.
+    pub fn live() -> Self {
+        Self {
+            lines: LINES,
+            depth: 30,
+            threads: Self::default_threads(),
+        }
+    }
+
+    /// One result per position, quickly.
+    pub fn review(depth: u32) -> Self {
+        Self {
+            lines: 1,
+            depth,
+            threads: Self::default_threads(),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     /// The best lines found so far for the request `id`, best first.
     Analysis { id: u64, lines: Vec<Line> },
+    /// The search for request `id` ran to its depth; its last `Analysis` is
+    /// the result. Not sent for a search that was replaced or cancelled.
+    Finished { id: u64 },
     /// The engine exited without being asked to.
     Died,
 }
@@ -68,6 +107,14 @@ impl Engine {
 
     /// Starts the engine at `path`. `on_event` is called from another thread.
     pub fn start(path: &Path, on_event: impl Fn(Event) + Send + 'static) -> io::Result<Self> {
+        Self::start_with(path, Config::live(), on_event)
+    }
+
+    pub fn start_with(
+        path: &Path,
+        config: Config,
+        on_event: impl Fn(Event) + Send + 'static,
+    ) -> io::Result<Self> {
         let mut command = Command::new(path);
         command
             .stdin(Stdio::piped())
@@ -91,7 +138,7 @@ impl Engine {
             }
             output.send(Message::Closed).ok();
         });
-        let controller = thread::spawn(move || control(child, stdin, inbox, on_event));
+        let controller = thread::spawn(move || control(child, stdin, inbox, config, on_event));
 
         Ok(Self {
             messages,
@@ -147,16 +194,15 @@ fn control(
     mut child: Child,
     mut stdin: ChildStdin,
     inbox: mpsc::Receiver<Message>,
+    config: Config,
     on_event: impl Fn(Event),
 ) {
-    // Leaves a core or more for the rest of the machine.
-    let threads = thread::available_parallelism().map_or(1, |n| (n.get() / 2).max(1));
-    let mut search = search::Search::default();
+    let mut search = search::Search::new(config.depth);
     let mut commands = vec![
         "uci".to_owned(),
-        format!("setoption name Threads value {threads}"),
+        format!("setoption name Threads value {}", config.threads),
         "setoption name Hash value 256".to_owned(),
-        format!("setoption name MultiPV value {LINES}"),
+        format!("setoption name MultiPV value {}", config.lines),
         "isready".to_owned(),
     ];
     loop {
@@ -168,10 +214,13 @@ fn control(
             Ok(Message::Analyse(request)) => commands = search.request(request),
             Ok(Message::Cancel) => commands = search.cancel(),
             Ok(Message::Output(line)) => {
-                let (next, analysis) = search.output(&line);
-                commands = next;
-                if let Some((id, lines)) = analysis {
+                let output = search.output(&line);
+                commands = output.commands;
+                if let Some((id, lines)) = output.analysis {
                     on_event(Event::Analysis { id, lines });
+                }
+                if let Some(id) = output.finished {
+                    on_event(Event::Finished { id });
                 }
             }
             Ok(Message::Closed) => {
@@ -256,7 +305,7 @@ mod tests {
                         break;
                     }
                 }
-                Event::Analysis { .. } => {}
+                Event::Analysis { .. } | Event::Finished { .. } => {}
                 Event::Died => panic!("the engine died"),
             }
         }

@@ -4,6 +4,8 @@ pub mod engine;
 pub mod game;
 pub mod moves;
 pub mod pgn;
+pub mod review;
+pub mod store;
 
 pub use shakmaty;
 

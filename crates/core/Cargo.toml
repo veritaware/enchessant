@@ -6,5 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+dirs = "7.0.0"
 pgn-reader = "0.29.2"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 shakmaty.workspace = true

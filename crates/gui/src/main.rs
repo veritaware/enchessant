@@ -2,13 +2,14 @@ mod analysis;
 mod app;
 mod assets;
 mod board;
+mod review;
 mod theme;
 
 // `#[gpui::test]` expands to paths under `gpui`.
 #[cfg(test)]
 extern crate gpui_kit as gpui;
 
-use enchessant_core::engine::Engine;
+use enchessant_core::{engine::Engine, store::Store};
 use gpui_kit::*;
 
 fn main() {
@@ -39,7 +40,15 @@ fn main() {
             gpui_kit::open_window(options, cx, |window, cx| {
                 window.set_window_title("Enchessant");
                 let engine = Some(Engine::locate());
-                cx.new(|cx| app::MainView::new(argument, engine, window, cx))
+                // Without a database the application works, but forgets.
+                let store = Store::default_path().and_then(|path| match Store::open(&path) {
+                    Ok(store) => Some(store),
+                    Err(error) => {
+                        eprintln!("Could not open {}: {error}", path.display());
+                        None
+                    }
+                });
+                cx.new(|cx| app::MainView::new(argument, engine, store, window, cx))
             })
             .detach_and_log_err(cx);
         });

@@ -3,9 +3,11 @@
 use std::{ffi::OsString, path::PathBuf};
 
 use enchessant_core::{
+    engine::Event,
     game::{Game, Ply, Session},
     pgn::parse_pgn,
     shakmaty::{Color, Position},
+    store::Store,
 };
 use gpui_kit::component::button::*;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -15,6 +17,7 @@ use gpui_kit::*;
 
 use crate::analysis::{Analysis, BAR_WIDTH};
 use crate::board::{BoardState, Flipped, GUTTER, MoveMade};
+use crate::review::GameReview;
 
 actions!(enchessant, [First, Previous, Next, Last]);
 
@@ -42,6 +45,9 @@ pub struct MainView {
     selected: usize,
     session: Session,
     analysis: Analysis,
+    engine_path: Option<PathBuf>,
+    review: GameReview,
+    store: Option<Store>,
     error: Option<SharedString>,
     focus: FocusHandle,
     move_list: UniformListScrollHandle,
@@ -52,6 +58,7 @@ impl MainView {
     pub fn new(
         argument: Option<OsString>,
         engine: Option<PathBuf>,
+        store: Option<Store>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -74,7 +81,7 @@ impl MainView {
         });
         // The evaluation bar follows the board's orientation.
         let on_flip = cx.subscribe(&board, |_, _, _: &Flipped, cx| cx.notify());
-        let analysis = Analysis::new(engine, window, cx);
+        let analysis = Analysis::new(engine.clone(), window, cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
 
@@ -85,6 +92,9 @@ impl MainView {
             selected: 0,
             session: Session::default(),
             analysis,
+            engine_path: engine,
+            review: GameReview::default(),
+            store,
             error: None,
             focus,
             move_list: UniformListScrollHandle::new(),
@@ -126,6 +136,40 @@ impl MainView {
         cx.notify();
     }
 
+    /// Evaluates every position of the game, with live analysis paused.
+    pub fn start_review(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(path) = self.engine_path.clone() else {
+            return;
+        };
+        let engaged =
+            self.review
+                .start(&path, self.session.game(), self.store.as_ref(), window, cx);
+        self.analysis.suspend(engaged, &self.session);
+        cx.notify();
+    }
+
+    pub fn cancel_review(&mut self, cx: &mut Context<Self>) {
+        self.end_review(Some("Analysis cancelled".into()), cx);
+    }
+
+    /// Ends any review and lets live analysis carry on.
+    fn end_review(&mut self, outcome: Option<SharedString>, cx: &mut Context<Self>) {
+        match outcome {
+            Some(_) => self.review.stop(outcome),
+            None => self.review.forget(),
+        }
+        self.analysis.suspend(false, &self.session);
+        cx.notify();
+    }
+
+    pub fn review_event(&mut self, event: Event, cx: &mut Context<Self>) {
+        // `GameReview` records how it ended; live analysis can then resume.
+        if self.review.receive(event, self.store.as_ref()) {
+            self.analysis.suspend(false, &self.session);
+        }
+        cx.notify();
+    }
+
     pub fn analysis_mut(&mut self) -> &mut Analysis {
         &mut self.analysis
     }
@@ -154,6 +198,7 @@ impl MainView {
         let fen = self.fen_input.read(cx).value();
         match enchessant_core::parse_fen(&fen) {
             Ok(position) => {
+                self.end_review(None, cx);
                 self.games.clear();
                 self.session = Session::new(Game::from_position(position));
                 self.refresh(window, cx);
@@ -182,6 +227,12 @@ impl MainView {
                 cx,
             );
         }
+        if let Some(store) = &self.store {
+            for game in &games {
+                // Not being able to remember a game is not worth interrupting for.
+                store.save_game(game).ok();
+            }
+        }
         self.games = games;
         self.select(0, window, cx);
         if let Some(message) = message {
@@ -190,9 +241,10 @@ impl MainView {
     }
 
     fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(game) = self.games.get(index) {
+        if let Some(game) = self.games.get(index).cloned() {
+            self.end_review(None, cx);
             self.selected = index;
-            self.session = Session::new(game.clone());
+            self.session = Session::new(game);
             self.refresh(window, cx);
             // So that the arrow keys work straight away.
             self.focus.focus(window, cx);
@@ -275,7 +327,15 @@ impl MainView {
                     .cursor_pointer()
                     .when(current, |this| this.bg(cx.theme().secondary_active))
                     .hover(|style| style.bg(cx.theme().secondary_hover))
+                    .h_flex()
+                    .justify_between()
                     .child(ply.san.to_string())
+                    .children(self.review.score_after(index + 1).map(|score| {
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(score.to_string())
+                    }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.navigate(|session| session.go_to(index + 1), window, cx);
                     }))
@@ -323,6 +383,8 @@ impl MainView {
             count => self.cell(count - 1).0 + 1,
         };
         let analysis = self.analysis.render_lines(&self.session, cx);
+        let can_review = self.engine_path.is_some() && !self.session.game().plies.is_empty();
+        let review = self.review.render(can_review, cx);
         let step = |id: &'static str, label: &'static str, step: fn(&mut Session)| {
             Button::new(id)
                 .label(label)
@@ -387,6 +449,7 @@ impl MainView {
                     .child(details),
             )
             .child(analysis)
+            .child(review)
             .child(
                 div().flex_1().min_h_0().child(
                     uniform_list(
@@ -526,7 +589,7 @@ mod tests {
         });
         let mut view = None;
         let (_, cx) = cx.add_window_view(|window, cx| {
-            let main = cx.new(|cx| MainView::new(None, None, window, cx));
+            let main = cx.new(|cx| MainView::new(None, None, None, window, cx));
             view = Some(main.clone());
             Root::new(main, window, cx)
         });
@@ -595,5 +658,54 @@ mod tests {
             assert_eq!(view.session.game().headers.white.as_deref(), Some("Bob"));
             assert!(view.error.is_some());
         });
+    }
+
+    /// Needs a real engine, so it is skipped where none has been built.
+    #[gpui::test]
+    fn analysing_a_game_fills_the_cache(cx: &mut TestAppContext) {
+        use enchessant_core::{engine::Engine, store::Store};
+        let path = Engine::locate();
+        if !path.is_file() {
+            eprintln!("skipped: no engine at {}", path.display());
+            return;
+        }
+        // The engine reports from a thread of its own.
+        cx.executor().allow_parking();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            bind_keys(cx);
+        });
+        let mut view = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let store = Store::in_memory().ok();
+            let main = cx.new(|cx| MainView::new(None, Some(path), store, window, cx));
+            view = Some(main.clone());
+            Root::new(main, window, cx)
+        });
+        let view = view.expect("view was built");
+        // The last position is a checkmate, which needs no engine.
+        import(&view, b"1. f3 e5 2. g4 Qh4# 0-1", cx);
+
+        for _ in 0..2 {
+            cx.update(|window, cx| view.update(cx, |view, cx| view.start_review(window, cx)));
+            for _ in 0..600 {
+                cx.run_until_parked();
+                if !view.read_with(cx, |view, _| view.review.running()) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            view.read_with(cx, |view, _| {
+                assert!(!view.review.running(), "the review did not finish");
+                let store = view.store.as_ref().unwrap();
+                for count in 0..4 {
+                    let position = view.session.game().position_after(count);
+                    assert!(
+                        store.eval(position, 1).unwrap().is_some(),
+                        "position {count}"
+                    );
+                }
+            });
+        }
     }
 }
