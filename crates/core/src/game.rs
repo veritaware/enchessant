@@ -111,6 +111,12 @@ impl Session {
         }
     }
 
+    /// Every position from the start of the game to the current one.
+    pub fn positions(&self) -> impl DoubleEndedIterator<Item = &Chess> {
+        let plies = self.game.plies[..self.cursor].iter().chain(&self.side_line);
+        std::iter::once(&self.game.start).chain(plies.map(|ply| &ply.position))
+    }
+
     /// The half-move that led to the current position.
     pub fn last_ply(&self) -> Option<&Ply> {
         self.side_line.last().or_else(|| {

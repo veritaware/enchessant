@@ -3,6 +3,7 @@
 use std::{ffi::OsString, path::PathBuf};
 
 use enchessant_core::{
+    book,
     engine::Event,
     game::{Game, Ply, Session},
     pgn::parse_pgn,
@@ -382,6 +383,7 @@ impl MainView {
             0 => 0,
             count => self.cell(count - 1).0 + 1,
         };
+        let opening = book::opening_of(self.session.positions().rev());
         let analysis = self.analysis.render_lines(&self.session, cx);
         let can_review = self.engine_path.is_some() && !self.session.game().plies.is_empty();
         let review = self.review.render(can_review, cx);
@@ -448,6 +450,12 @@ impl MainView {
                     .text_color(cx.theme().muted_foreground)
                     .child(details),
             )
+            .children(opening.map(|opening| {
+                div()
+                    .debug_selector(|| "opening".into())
+                    .text_sm()
+                    .child(format!("{} · {}", opening.eco, opening.name))
+            }))
             .child(analysis)
             .child(review)
             .child(
@@ -658,6 +666,15 @@ mod tests {
             assert_eq!(view.session.game().headers.white.as_deref(), Some("Bob"));
             assert!(view.error.is_some());
         });
+    }
+
+    #[gpui::test]
+    fn the_opening_is_shown_once_one_is_reached(cx: &mut TestAppContext) {
+        let (view, cx) = open_window(cx);
+        import(&view, PGN, cx);
+        assert!(cx.debug_bounds("opening").is_none());
+        cx.simulate_keystrokes("end");
+        assert!(cx.debug_bounds("opening").is_some());
     }
 
     /// Needs a real engine, so it is skipped where none has been built.

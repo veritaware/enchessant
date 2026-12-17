@@ -8,4 +8,4 @@ Offline chess analysis and overview board
 cargo run
 ```
 
-To use a different engine binary, set `ENCHESSANT_STOCKFISH` to its path.
+Opening names come from the bundled\n[chess-openings](crates/core/openings/README.md) data.\n\nTo use a different engine binary, set `ENCHESSANT_STOCKFISH` to its path.

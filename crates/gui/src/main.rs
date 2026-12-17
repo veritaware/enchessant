@@ -9,12 +9,15 @@ mod theme;
 #[cfg(test)]
 extern crate gpui_kit as gpui;
 
-use enchessant_core::{engine::Engine, store::Store};
+use enchessant_core::{book, engine::Engine, store::Store};
 use gpui_kit::*;
 
 fn main() {
     // An optional first argument is a FEN string or the path of a PGN file.
     let argument = std::env::args_os().nth(1);
+
+    // Reading the opening book takes a moment, so get it ready beside the UI.
+    std::thread::spawn(book::preload);
 
     gpui_kit::application()
         .with_assets(assets::Assets)
