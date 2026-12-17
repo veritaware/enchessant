@@ -8,23 +8,36 @@ use crate::{
     game::Game,
 };
 
+/// What the engine made of one position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Eval {
+    /// The best line.
+    pub line: Line,
+    /// The score of the second best move. `None` if there is no other move.
+    pub second: Option<Score>,
+}
+
 pub struct Review {
     /// By position: 0 is the start, `n` is after the `n`th half-move.
-    evals: Vec<Option<Line>>,
+    evals: Vec<Option<Eval>>,
     /// Positions still to do, the next one last.
     pending: Vec<usize>,
 }
 
 impl Review {
     /// Plans the review of `game`. Positions that need no engine, because the
-    /// game is over there or `cached` knows them, are filled in at once.
-    pub fn new(game: &Game, mut cached: impl FnMut(&Chess) -> Option<Line>) -> Self {
+    /// game is over there or `cached` knows them, are filled in at once. A
+    /// cached evaluation lacking the second best move is not enough.
+    pub fn new(game: &Game, mut cached: impl FnMut(&Chess) -> Option<Eval>) -> Self {
         let count = game.plies.len() + 1;
         let mut evals = vec![None; count];
         let mut pending = Vec::new();
         for (index, slot) in evals.iter_mut().enumerate() {
             let position = game.position_after(index);
-            *slot = finished_game(position).or_else(|| cached(position));
+            *slot = finished_game(position).or_else(|| {
+                cached(position)
+                    .filter(|eval| eval.second.is_some() || position.legal_moves().len() == 1)
+            });
             if slot.is_none() {
                 pending.push(index);
             }
@@ -38,8 +51,8 @@ impl Review {
         self.pending.pop()
     }
 
-    pub fn record(&mut self, index: usize, line: Line) {
-        self.evals[index] = Some(line);
+    pub fn record(&mut self, index: usize, eval: Eval) {
+        self.evals[index] = Some(eval);
     }
 
     /// Puts a position back, as when its search was cut short.
@@ -53,13 +66,13 @@ impl Review {
     }
 
     /// By position, as in `Game::position_after`.
-    pub fn evals(&self) -> &[Option<Line>] {
+    pub fn evals(&self) -> &[Option<Eval>] {
         &self.evals
     }
 }
 
 /// The evaluation of a position where the game has ended.
-fn finished_game(position: &Chess) -> Option<Line> {
+fn finished_game(position: &Chess) -> Option<Eval> {
     let score = if position.is_checkmate() {
         Score::Mate {
             winner: !position.turn(),
@@ -70,11 +83,14 @@ fn finished_game(position: &Chess) -> Option<Line> {
     } else {
         return None;
     };
-    Some(Line {
-        rank: 1,
-        depth: 0,
-        score,
-        moves: Vec::new(),
+    Some(Eval {
+        line: Line {
+            rank: 1,
+            depth: 0,
+            score,
+            moves: Vec::new(),
+        },
+        second: None,
     })
 }
 
@@ -87,12 +103,15 @@ mod tests {
         parse_pgn(pgn.as_bytes()).remove(0).unwrap()
     }
 
-    fn line(cp: i32) -> Line {
-        Line {
-            rank: 1,
-            depth: 10,
-            score: Score::Centipawns(cp),
-            moves: vec![],
+    fn eval(cp: i32) -> Eval {
+        Eval {
+            line: Line {
+                rank: 1,
+                depth: 10,
+                score: Score::Centipawns(cp),
+                moves: vec![],
+            },
+            second: Some(Score::Centipawns(cp - 10)),
         }
     }
 
@@ -102,7 +121,7 @@ mod tests {
         let mut review = Review::new(&game, |_| None);
         assert_eq!(review.progress(), (0, 4));
         assert_eq!(review.take_next(), Some(3));
-        review.record(3, line(30));
+        review.record(3, eval(30));
         assert_eq!(review.take_next(), Some(2));
         review.retry(2);
         assert_eq!(review.take_next(), Some(2));
@@ -115,11 +134,23 @@ mod tests {
     fn skips_what_is_known() {
         let game = game("1. f3 e5 2. g4 Qh4# 0-1");
         let known = game.position_after(2).clone();
-        let review = Review::new(&game, |position| (*position == known).then(|| line(-40)));
+        let review = Review::new(&game, |position| (*position == known).then(|| eval(-40)));
         // The mate needs no engine; neither does the cached position.
         assert_eq!(review.progress(), (2, 5));
         let mate = review.evals()[4].as_ref().unwrap();
-        assert_eq!(mate.score.to_string(), "-M0");
-        assert_eq!(review.evals()[2], Some(line(-40)));
+        assert_eq!(mate.line.score.to_string(), "-M0");
+        assert_eq!(review.evals()[2], Some(eval(-40)));
+    }
+
+    #[test]
+    fn an_evaluation_without_a_second_move_is_redone() {
+        let game = game("1. e4 *");
+        let review = Review::new(&game, |_| {
+            Some(Eval {
+                second: None,
+                ..eval(20)
+            })
+        });
+        assert_eq!(review.progress(), (0, 2));
     }
 }

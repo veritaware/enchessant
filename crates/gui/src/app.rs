@@ -4,6 +4,7 @@ use std::{ffi::OsString, path::PathBuf};
 
 use enchessant_core::{
     book,
+    classify::MoveClass,
     engine::Event,
     game::{Game, Ply, Session},
     pgn::parse_pgn,
@@ -17,6 +18,7 @@ use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
 use crate::analysis::{Analysis, BAR_WIDTH};
+use crate::assets;
 use crate::board::{BoardState, Flipped, GUTTER, MoveMade};
 use crate::review::GameReview;
 
@@ -297,6 +299,15 @@ impl MainView {
         (offset / 2, offset % 2 == 1)
     }
 
+    /// The class of the move that led to the position on the board.
+    fn current_class(&self) -> Option<MoveClass> {
+        // Side lines are not analysed.
+        if !self.session.side_line().is_empty() {
+            return None;
+        }
+        self.review.class_of(self.session.cursor().checked_sub(1)?)
+    }
+
     fn render_row(&self, row: usize, cx: &mut Context<Self>) -> Div {
         let game = self.session.game();
         let lead = usize::from(game.start.turn() == Color::Black);
@@ -330,7 +341,18 @@ impl MainView {
                     .hover(|style| style.bg(cx.theme().secondary_hover))
                     .h_flex()
                     .justify_between()
-                    .child(ply.san.to_string())
+                    .child(
+                        div()
+                            .h_flex()
+                            .gap_1()
+                            .children(self.review.class_of(index).map(|class| {
+                                div()
+                                    .debug_selector(|| format!("class-{index}"))
+                                    .size(px(16.))
+                                    .child(img(assets::move_icon(class)).size_full())
+                            }))
+                            .child(ply.san.to_string()),
+                    )
                     .children(self.review.score_after(index + 1).map(|score| {
                         div()
                             .text_sm()
@@ -494,7 +516,11 @@ impl Render for MainView {
             .min(viewport.height - CHROME_HEIGHT - GUTTER);
         // Whole pixels per square, so no seams appear between squares.
         let board_size = px((f32::from(available) / 8.).floor().max(24.) * 8.);
-        self.board.update(cx, |board, _| board.size = board_size);
+        let class = self.current_class();
+        self.board.update(cx, |board, _| {
+            board.size = board_size;
+            board.class = class;
+        });
 
         let position = self.session.position();
         let status: SharedString = match &self.error {
@@ -583,6 +609,7 @@ impl Render for MainView {
 mod tests {
     // No glob imports from GPUI: its `test` macro would shadow the built-in one.
     use super::{MainView, bind_keys};
+    use enchessant_core::classify::MoveClass;
     use enchessant_core::shakmaty::Square::*;
     use gpui_kit::component::Root;
     use gpui_kit::{AppContext, Entity, Modifiers, TestAppContext, VisualTestContext, px, size};
@@ -722,7 +749,15 @@ mod tests {
                         "position {count}"
                     );
                 }
+                assert!((0..4).all(|index| view.review.class_of(index).is_some()));
+                assert_eq!(view.review.class_of(2), Some(MoveClass::Blunder));
             });
         }
+        cx.simulate_keystrokes("end");
+        assert!(cx.debug_bounds("class-2").is_some());
+        view.read_with(cx, |view, cx| {
+            assert!(view.current_class().is_some());
+            assert_eq!(view.board.read(cx).class, view.current_class());
+        });
     }
 }

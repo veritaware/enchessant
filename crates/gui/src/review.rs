@@ -3,10 +3,11 @@
 use std::path::Path;
 
 use enchessant_core::{
+    classify::{MoveClass, classify_game},
     engine::{Config, Engine, Event, Line, Score},
     game::Game,
-    review::Review,
-    shakmaty::{Chess, Move},
+    review::{Eval, Review},
+    shakmaty::Move,
     store::Store,
 };
 use futures::{StreamExt, channel::mpsc};
@@ -25,12 +26,11 @@ pub const DEPTH: u32 = 20;
 struct Run {
     engine: Engine,
     review: Review,
-    start: Chess,
+    game: Game,
     moves: Vec<Move>,
-    positions: Vec<Chess>,
     /// The request being searched, and which position it is for.
     current: Option<(u64, usize)>,
-    latest: Option<Line>,
+    latest: Vec<Line>,
     _listener: Task<()>,
 }
 
@@ -40,7 +40,9 @@ pub struct GameReview {
     /// What the last review ended with, to show when none is running.
     outcome: Option<SharedString>,
     /// What the last review found, by position.
-    evals: Vec<Option<Line>>,
+    evals: Vec<Option<Eval>>,
+    /// The classes of the moves, by half-move, as far as they are known.
+    classes: Vec<Option<MoveClass>>,
 }
 
 impl GameReview {
@@ -61,6 +63,7 @@ impl GameReview {
     pub fn forget(&mut self) {
         self.stop(None);
         self.evals.clear();
+        self.classes.clear();
     }
 
     /// The score of the position after `count` half-moves, from White's side.
@@ -69,7 +72,12 @@ impl GameReview {
             Some(run) => run.review.evals(),
             None => &self.evals,
         };
-        evals.get(count)?.as_ref().map(|line| line.score)
+        evals.get(count)?.as_ref().map(|eval| eval.line.score)
+    }
+
+    /// The class of the half-move at `index`.
+    pub fn class_of(&self, index: usize) -> Option<MoveClass> {
+        self.classes.get(index).copied().flatten()
     }
 
     /// Starts reviewing `game`, which is a single pass over every position.
@@ -87,6 +95,7 @@ impl GameReview {
         let review = Review::new(game, |position| {
             store.and_then(|store| store.eval(position, DEPTH).ok().flatten())
         });
+        self.classes = classify_game(game, review.evals());
         let (done, total) = review.progress();
         if done == total {
             self.evals = review.evals().to_vec();
@@ -113,17 +122,13 @@ impl GameReview {
                 }
             }
         });
-        let positions = (0..=game.plies.len())
-            .map(|count| game.position_after(count).clone())
-            .collect();
         let mut run = Run {
             engine,
             review,
-            start: game.start.clone(),
+            game: game.clone(),
             moves: game.plies.iter().map(|ply| ply.mv).collect(),
-            positions,
             current: None,
-            latest: None,
+            latest: Vec::new(),
             _listener: listener,
         };
         run.advance();
@@ -139,7 +144,7 @@ impl GameReview {
         match event {
             Event::Analysis { id, lines } => {
                 if run.current.is_some_and(|(current, _)| current == id) {
-                    run.latest = lines.into_iter().next();
+                    run.latest = lines;
                 }
                 false
             }
@@ -147,18 +152,24 @@ impl GameReview {
                 let Some((_, index)) = run.current.filter(|&(current, _)| current == id) else {
                     return false;
                 };
-                let Some(mut line) = run.latest.take() else {
+                let mut lines = std::mem::take(&mut run.latest).into_iter();
+                let Some(mut line) = lines.next() else {
                     self.stop(Some("The engine gave no evaluation".into()));
                     return true;
                 };
                 // The search ran to the depth asked for, even if the engine's
                 // last report was of a shallower one, as when it saw a mate.
                 line.depth = line.depth.max(DEPTH);
+                let eval = Eval {
+                    line,
+                    second: lines.next().map(|line| line.score),
+                };
                 if let Some(store) = store {
                     // The review is still useful without the cache.
-                    store.save_eval(&run.positions[index], &line).ok();
+                    store.save_eval(run.game.position_after(index), &eval).ok();
                 }
-                run.review.record(index, line);
+                run.review.record(index, eval);
+                self.classes = classify_game(&run.game, run.review.evals());
                 if run.advance() {
                     false
                 } else {
@@ -230,12 +241,12 @@ impl GameReview {
 impl Run {
     /// Starts on the next position. Returns false when there is none.
     fn advance(&mut self) -> bool {
-        self.latest = None;
+        self.latest.clear();
         let Some(index) = self.review.take_next() else {
             self.current = None;
             return false;
         };
-        let id = self.engine.analyse(&self.start, &self.moves[..index]);
+        let id = self.engine.analyse(&self.game.start, &self.moves[..index]);
         self.current = Some((id, index));
         true
     }

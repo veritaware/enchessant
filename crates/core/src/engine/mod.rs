@@ -46,10 +46,11 @@ impl Config {
         }
     }
 
-    /// One result per position, quickly.
+    /// One search per position. The second line shows whether the best move
+    /// was the only good one.
     pub fn review(depth: u32) -> Self {
         Self {
-            lines: 1,
+            lines: 2,
             depth,
             threads: Self::default_threads(),
         }

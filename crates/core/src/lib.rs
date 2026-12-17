@@ -1,6 +1,7 @@
 //! UI-independent chess logic.
 
 pub mod book;
+pub mod classify;
 pub mod engine;
 pub mod game;
 pub mod moves;

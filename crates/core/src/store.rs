@@ -9,6 +9,7 @@ use shakmaty::{CastlingMode, Chess, Color, uci::UciMove};
 use crate::{
     engine::{Line, Score},
     game::{Game, Headers, Ply},
+    review::Eval,
 };
 
 pub use rusqlite::Error;
@@ -37,7 +38,9 @@ const SCHEMA: &str = "
         centipawns   INTEGER,
         mate_winner  INTEGER,
         mate_moves   INTEGER,
-        moves        TEXT NOT NULL
+        moves        TEXT NOT NULL,
+        -- The score of the second best move, as written by `write_score`.
+        second       TEXT
     );
 ";
 
@@ -65,14 +68,18 @@ impl Store {
 
     fn with(connection: Connection) -> Result<Self> {
         connection.execute_batch(SCHEMA)?;
+        // Databases from before second moves were kept lack the column.
+        if !connection.column_exists(None, "evals", "second")? {
+            connection.execute("ALTER TABLE evals ADD COLUMN second TEXT", [])?;
+        }
         Ok(Self { connection })
     }
 
     /// The evaluation of `position`, if one at least `min_depth` deep is kept.
-    pub fn eval(&self, position: &Chess, min_depth: u32) -> Result<Option<Line>> {
+    pub fn eval(&self, position: &Chess, min_depth: u32) -> Result<Option<Eval>> {
         self.connection
             .query_row(
-                "SELECT depth, centipawns, mate_winner, mate_moves, moves
+                "SELECT depth, centipawns, mate_winner, mate_moves, moves, second
                  FROM evals WHERE position = ?1 AND depth >= ?2",
                 params![position_key(position), min_depth],
                 |row| {
@@ -88,40 +95,49 @@ impl Store {
                         },
                     };
                     let moves: String = row.get(4)?;
-                    Ok(Line {
-                        rank: 1,
-                        depth: row.get(0)?,
-                        score,
-                        moves: moves.split_whitespace().map(str::to_owned).collect(),
+                    let second: Option<String> = row.get(5)?;
+                    Ok(Eval {
+                        line: Line {
+                            rank: 1,
+                            depth: row.get(0)?,
+                            score,
+                            moves: moves.split_whitespace().map(str::to_owned).collect(),
+                        },
+                        second: second.as_deref().and_then(read_score),
                     })
                 },
             )
             .optional()
     }
 
-    /// Keeps `line` unless something deeper is already kept.
-    pub fn save_eval(&self, position: &Chess, line: &Line) -> Result<()> {
+    /// Keeps `eval` unless something deeper, or as deep and as complete, is
+    /// already kept.
+    pub fn save_eval(&self, position: &Chess, eval: &Eval) -> Result<()> {
+        let line = &eval.line;
         let (centipawns, winner, mate_moves) = match line.score {
             Score::Centipawns(cp) => (Some(cp), None, None),
             Score::Mate { winner, moves } => (None, Some(winner == Color::White), Some(moves)),
         };
         self.connection.execute(
-            "INSERT INTO evals (position, depth, centipawns, mate_winner, mate_moves, moves)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO evals (position, depth, centipawns, mate_winner, mate_moves, moves, second)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT (position) DO UPDATE SET
                  depth = excluded.depth,
                  centipawns = excluded.centipawns,
                  mate_winner = excluded.mate_winner,
                  mate_moves = excluded.mate_moves,
-                 moves = excluded.moves
-             WHERE excluded.depth > evals.depth",
+                 moves = excluded.moves,
+                 second = excluded.second
+             WHERE excluded.depth > evals.depth
+                 OR excluded.depth = evals.depth AND evals.second IS NULL",
             params![
                 position_key(position),
                 line.depth,
                 centipawns,
                 winner,
                 mate_moves,
-                line.moves.join(" ")
+                line.moves.join(" "),
+                eval.second.map(write_score)
             ],
         )?;
         Ok(())
@@ -212,6 +228,25 @@ fn replay(start: &str, moves: &str, headers: Headers) -> Option<Game> {
     Some(game)
 }
 
+fn write_score(score: Score) -> String {
+    match score {
+        Score::Centipawns(cp) => format!("cp {cp}"),
+        Score::Mate { winner, moves } => format!("mate {} {moves}", winner.char()),
+    }
+}
+
+fn read_score(text: &str) -> Option<Score> {
+    let mut words = text.split(' ');
+    match words.next()? {
+        "cp" => Some(Score::Centipawns(words.next()?.parse().ok()?)),
+        "mate" => Some(Score::Mate {
+            winner: Color::from_char(words.next()?.chars().next()?)?,
+            moves: words.next()?.parse().ok()?,
+        }),
+        _ => None,
+    }
+}
+
 /// The FEN without its move counters, which do not change the evaluation.
 fn position_key(position: &Chess) -> String {
     let fen = crate::to_fen(position);
@@ -222,12 +257,18 @@ fn position_key(position: &Chess) -> String {
 mod tests {
     use super::*;
 
-    fn line(depth: u32, score: Score) -> Line {
-        Line {
-            rank: 1,
-            depth,
-            score,
-            moves: vec!["e2e4".into(), "e7e5".into()],
+    fn line(depth: u32, score: Score) -> Eval {
+        Eval {
+            line: Line {
+                rank: 1,
+                depth,
+                score,
+                moves: vec!["e2e4".into(), "e7e5".into()],
+            },
+            second: Some(Score::Mate {
+                winner: Color::Black,
+                moves: 7,
+            }),
         }
     }
 
@@ -256,6 +297,29 @@ mod tests {
         };
         store.save_eval(&start, &line(20, mate)).unwrap();
         assert_eq!(store.eval(&start, 13).unwrap(), Some(line(20, mate)));
+    }
+
+    #[test]
+    fn older_databases_gain_the_second_move() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE evals (position TEXT PRIMARY KEY, depth INTEGER NOT NULL,
+                     centipawns INTEGER, mate_winner INTEGER, mate_moves INTEGER,
+                     moves TEXT NOT NULL);",
+            )
+            .unwrap();
+        let store = Store::with(connection).unwrap();
+        let start = Chess::default();
+        let complete = line(20, Score::Centipawns(3));
+        let old = Eval {
+            second: None,
+            ..complete.clone()
+        };
+        store.save_eval(&start, &old).unwrap();
+        // As deep, but saying more.
+        store.save_eval(&start, &complete).unwrap();
+        assert_eq!(store.eval(&start, 20).unwrap(), Some(complete));
     }
 
     #[test]

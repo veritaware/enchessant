@@ -1,13 +1,14 @@
 //! The interactive board: drag pieces with the left button, draw an arrow with
 //! the right one.
 
+use enchessant_core::classify::MoveClass;
 use enchessant_core::moves;
 use enchessant_core::shakmaty::{Chess, Color, File, Move, Piece, Position, Rank, Square};
 use gpui_kit::component::ActiveTheme;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use crate::theme;
+use crate::{assets, theme};
 
 /// Room left of and below the board for the coordinates.
 pub const GUTTER: Pixels = px(24.);
@@ -18,6 +19,8 @@ pub struct MoveMade(pub Move);
 pub struct BoardState {
     position: Chess,
     last_move: Option<(Square, Square)>,
+    /// What the last move was judged to be.
+    pub class: Option<MoveClass>,
     /// The side shown at the bottom.
     orientation: Color,
     /// Edge length of the eight by eight squares.
@@ -38,6 +41,7 @@ impl Default for BoardState {
         Self {
             position: Chess::default(),
             last_move: None,
+            class: None,
             orientation: Color::White,
             size: px(480.),
             dragging: None,
@@ -56,6 +60,7 @@ impl BoardState {
     ) {
         self.position = position;
         self.last_move = last_move;
+        self.class = None;
         self.arrow = None;
         cx.notify();
     }
@@ -114,7 +119,11 @@ impl BoardState {
             .size(size)
             .bg(background)
             .when(moved || dragging == Some(square), |this| {
-                this.child(div().absolute().size_full().bg(theme::highlight()))
+                let color = self
+                    .class
+                    .filter(|_| moved)
+                    .map_or_else(theme::highlight, theme::class_highlight);
+                this.child(div().absolute().size_full().bg(color))
             })
             .when_some(piece.filter(|_| dragging != Some(square)), |this, piece| {
                 this.child(img(piece_asset(piece)).absolute().size(size))
@@ -216,6 +225,18 @@ impl Render for BoardState {
             .arrow
             .map(|(from, to)| (self.centre(from), self.centre(to)));
 
+        // The icon sits on the corner of the square the move went to, over
+        // the neighbouring squares.
+        let badge = self.class.zip(self.last_move).map(|(class, (_, to))| {
+            let size = square_size * 0.4;
+            let corner = self.centre(to) + point(square_size * 0.5, square_size * -0.5);
+            img(assets::move_icon(class))
+                .absolute()
+                .left(corner.x - size * 0.5)
+                .top(corner.y - size * 0.5)
+                .size(size)
+        });
+
         let squares = div()
             .relative()
             .flex()
@@ -228,6 +249,7 @@ impl Render for BoardState {
                     self.render_square(square, dragging, &targets, cx)
                 }))
             }))
+            .children(badge)
             .when_some(arrow, |this, (from, to)| {
                 this.child(
                     canvas(

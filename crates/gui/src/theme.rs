@@ -1,5 +1,6 @@
 //! Catppuccin Mocha for the widgets, plus the colours GPUI Kit has no name for.
 
+use enchessant_core::classify::MoveClass;
 use gpui_kit::component::{Theme, ThemeMode, ThemeRegistry};
 use gpui_kit::{App, Rgba, rgb, rgba};
 
@@ -28,6 +29,33 @@ pub fn target() -> Rgba {
 /// Mocha green.
 pub fn arrow() -> Rgba {
     rgba(0xa6e3a1d9)
+}
+
+/// The colour of a class of move's icon.
+pub fn class_color(class: MoveClass) -> Rgba {
+    rgb(match class {
+        // Teal, sapphire and mauve.
+        MoveClass::Brilliant => 0x94e2d5,
+        MoveClass::Great => 0x74c7ec,
+        MoveClass::Book => 0xcba6f7,
+        // Green.
+        MoveClass::Best | MoveClass::Excellent | MoveClass::Good => 0xa6e3a1,
+        // Yellow, peach, maroon and red.
+        MoveClass::Inaccuracy => 0xf9e2af,
+        MoveClass::Mistake => 0xfab387,
+        MoveClass::Miss => 0xeba0ac,
+        MoveClass::Blunder => 0xf38ba8,
+        // Lavender.
+        MoveClass::Forced => 0xb4befe,
+    })
+}
+
+/// Marks the squares of a classified move, in place of `highlight`.
+pub fn class_highlight(class: MoveClass) -> Rgba {
+    Rgba {
+        a: 0.6,
+        ..class_color(class)
+    }
 }
 
 // The two sides of the evaluation bar: Mocha text and surface1.
