@@ -31,23 +31,39 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install
 
-      # A packaged engine is enough for the tests, which otherwise skip the
-      # ones needing it. Windows has none to install, so they are skipped there.
       - name: Install system packages (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             libfontconfig-dev libfreetype-dev libvulkan-dev libwayland-dev \
-            libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            stockfish
-          echo "ENCHESSANT_STOCKFISH=/usr/games/stockfish" >> "$GITHUB_ENV"
+            libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 
-      - name: Install Stockfish (macOS)
-        if: runner.os == 'macOS'
+      # The tests skip the ones needing an engine without one, so fetch the
+      # official Stockfish release build rather than a packaged one.
+      - name: Install Stockfish
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SF_TAG: sf_19
         run: |
-          brew install stockfish
-          echo "ENCHESSANT_STOCKFISH=$(brew --prefix)/bin/stockfish" >> "$GITHUB_ENV"
+          case "$RUNNER_OS" in
+            Linux)   asset=stockfish-linux-x86-64-universal.tar.gz; bin=stockfish-linux-x86-64-universal ;;
+            macOS)   asset=stockfish-macos-universal.tar.gz; bin=stockfish-macos-universal ;;
+            Windows) asset=stockfish-windows-x86-64-universal.zip; bin=stockfish-windows-x86-64-universal.exe ;;
+          esac
+          dir="$RUNNER_TEMP/stockfish"
+          mkdir -p "$dir"
+          gh release download "$SF_TAG" -R official-stockfish/Stockfish -p "$asset" -D "$dir"
+          if [ "$RUNNER_OS" = Windows ]; then
+            7z x -y "$dir/$asset" -o"$dir" > /dev/null
+          else
+            tar -xzf "$dir/$asset" -C "$dir"
+            chmod +x "$dir/stockfish/$bin"
+          fi
+          path="$dir/stockfish/$bin"
+          if [ "$RUNNER_OS" = Windows ]; then path="$(cygpath -w "$path")"; fi
+          echo "ENCHESSANT_STOCKFISH=$path" >> "$GITHUB_ENV"
 
       - uses: Swatinem/rust-cache@v2
 
