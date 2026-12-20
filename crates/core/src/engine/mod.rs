@@ -93,15 +93,18 @@ impl Engine {
         let beside = std::env::current_exe()
             .ok()
             .map(|exe| exe.with_file_name(&name));
-        // Development builds can use the submodule's build output.
-        let submodule = cfg!(debug_assertions).then(|| {
+        // Tests run from deeper in the target directory, so development
+        // builds also look where the fetch script puts the engine.
+        let fetched = cfg!(debug_assertions).then(|| {
             Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../third-party/stockfish/src")
+                .join("../..")
+                .join(option_env!("CARGO_TARGET_DIR").unwrap_or("target"))
+                .join("debug")
                 .join(&name)
         });
         beside
             .into_iter()
-            .chain(submodule)
+            .chain(fetched)
             .find(|path| path.is_file())
             .unwrap_or_else(|| name.into())
     }
@@ -283,7 +286,7 @@ mod tests {
         assert_eq!(text, "1. e4 e5 2. Nf3");
     }
 
-    /// Needs a real engine, so it is skipped where none has been built.
+    /// Needs a real engine, so it is skipped where none has been fetched.
     #[test]
     fn finds_a_mate_with_the_real_engine() {
         let path = Engine::locate();

@@ -4,7 +4,7 @@ Offline chess analysis and overview board
 ## Building
 
 ```sh
-./scripts/build-stockfish.sh   # once; needs make and a C++ compiler
+./scripts/fetch-stockfish.sh   # once, and after `cargo clean`; needs the GitHub CLI (`gh`)
 cargo run
 ```
 
